@@ -1,0 +1,6 @@
+{
+  "name": "كاشير غزة برو",
+  "description": "برنامج محاسبة وكاشير عربي للمحلات الصغيرة — المبيعات، الأصناف والمخزون، ديون العملاء والموردين، السندات، الحسابات والتقارير.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

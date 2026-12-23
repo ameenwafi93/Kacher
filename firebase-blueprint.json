@@ -1,0 +1,299 @@
+{
+  "entities": {
+    "ShopSettings": {
+      "title": "ShopSettings",
+      "description": "Shop profile, currency, counters, and preferences for the authenticated owner.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Owner Firebase Auth UID" },
+        "shopName": { "type": "string", "description": "Supermarket display name" },
+        "ownerName": { "type": "string", "description": "Registered user/owner display name" },
+        "phone": { "type": "string", "description": "Store mobile phone number" },
+        "email": { "type": "string", "description": "Registered store contact email" },
+        "currency": { "type": "string", "description": "Currency symbol such as ₪, ر.س, د.أ, ج.م" },
+        "countryCode": { "type": "string", "description": "Country dialing code without +" },
+        "allowNegativeStock": { "type": "boolean", "description": "Allow selling below zero stock" },
+        "seededDemo": { "type": "boolean", "description": "Whether demo data was seeded" },
+        "nextSaleNo": { "type": "integer", "description": "Next sequential sale invoice number" },
+        "nextReturnNo": { "type": "integer", "description": "Next sequential return invoice number" },
+        "nextPurchaseNo": { "type": "integer", "description": "Next sequential purchase invoice number" },
+        "nextVoucherNo": { "type": "integer", "description": "Next sequential voucher number" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp" },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp" }
+      },
+      "required": ["userId", "shopName", "phone", "currency", "countryCode", "allowNegativeStock", "seededDemo", "nextSaleNo", "nextReturnNo", "nextPurchaseNo", "nextVoucherNo", "createdAt", "updatedAt"]
+    },
+    "Account": {
+      "title": "Account",
+      "description": "Money account such as cash register, bank account, or e-wallet.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "name": { "type": "string" },
+        "type": { "type": "string", "enum": ["cash", "bank", "wallet"] },
+        "openingBalance": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "name", "type", "openingBalance", "createdAt", "updatedAt"]
+    },
+    "Product": {
+      "title": "Product",
+      "description": "Inventory item with optional secondary big unit (e.g. carton/dozen).",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "name": { "type": "string" },
+        "category": { "type": "string" },
+        "barcode": { "type": "string" },
+        "unit": { "type": "string" },
+        "price": { "type": "number" },
+        "cost": { "type": "number" },
+        "stock": { "type": "number" },
+        "lowStockAlert": { "type": "number" },
+        "colorIndex": { "type": "integer" },
+        "hasBigUnit": { "type": "boolean" },
+        "bigUnitName": { "type": "string" },
+        "bigUnitFactor": { "type": "number" },
+        "bigUnitPrice": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "name", "category", "barcode", "unit", "price", "cost", "stock", "lowStockAlert", "colorIndex", "hasBigUnit", "bigUnitName", "bigUnitFactor", "bigUnitPrice", "createdAt", "updatedAt"]
+    },
+    "Customer": {
+      "title": "Customer",
+      "description": "Customer record and opening debt balance.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "name": { "type": "string" },
+        "phone": { "type": "string" },
+        "notes": { "type": "string" },
+        "openingBalance": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "name", "phone", "notes", "openingBalance", "createdAt", "updatedAt"]
+    },
+    "Supplier": {
+      "title": "Supplier",
+      "description": "Supplier record and opening payable balance.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "name": { "type": "string" },
+        "phone": { "type": "string" },
+        "notes": { "type": "string" },
+        "openingBalance": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "name", "phone", "notes", "openingBalance", "createdAt", "updatedAt"]
+    },
+    "Invoice": {
+      "title": "Invoice",
+      "description": "Sale or sales return invoice with line items and split payments.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "number": { "type": "string" },
+        "kind": { "type": "string", "enum": ["sale", "return"] },
+        "customerId": { "type": "string" },
+        "customerName": { "type": "string" },
+        "items": { "type": "array" },
+        "subtotal": { "type": "number" },
+        "discount": { "type": "number" },
+        "total": { "type": "number" },
+        "paid": { "type": "number" },
+        "payments": { "type": "array" },
+        "profit": { "type": "number" },
+        "notes": { "type": "string" },
+        "originalInvoiceId": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "number", "kind", "customerId", "customerName", "items", "subtotal", "discount", "total", "paid", "payments", "profit", "notes", "originalInvoiceId", "createdAt", "updatedAt"]
+    },
+    "Purchase": {
+      "title": "Purchase",
+      "description": "Supplier purchase invoice.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "number": { "type": "string" },
+        "supplierId": { "type": "string" },
+        "supplierName": { "type": "string" },
+        "items": { "type": "array" },
+        "total": { "type": "number" },
+        "paid": { "type": "number" },
+        "payments": { "type": "array" },
+        "notes": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "number", "supplierId", "supplierName", "items", "total", "paid", "payments", "notes", "createdAt", "updatedAt"]
+    },
+    "Voucher": {
+      "title": "Voucher",
+      "description": "Receipt, payment, expense, or internal account transfer voucher.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "number": { "type": "string" },
+        "kind": { "type": "string", "enum": ["receipt", "payment", "expense", "transfer"] },
+        "partyType": { "type": "string", "enum": ["customer", "supplier", "other", "none"] },
+        "partyId": { "type": "string" },
+        "partyName": { "type": "string" },
+        "accountId": { "type": "string" },
+        "toAccountId": { "type": "string" },
+        "category": { "type": "string" },
+        "amount": { "type": "number" },
+        "notes": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "number", "kind", "partyType", "partyId", "partyName", "accountId", "toAccountId", "category", "amount", "notes", "createdAt", "updatedAt"]
+    },
+    "HeldCart": {
+      "title": "HeldCart",
+      "description": "Temporarily parked POS cart.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "label": { "type": "string" },
+        "customerId": { "type": "string" },
+        "customerName": { "type": "string" },
+        "discount": { "type": "number" },
+        "items": { "type": "array" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "label", "customerId", "customerName", "discount", "items", "createdAt", "updatedAt"]
+    },
+    "AuditLogEntry": {
+      "title": "AuditLogEntry",
+      "description": "Immutable append-only financial movement log recording creates and deletes of sales, returns, purchases, vouchers, and resets.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "action": { "type": "string", "enum": ["create", "delete", "update"] },
+        "entityType": { "type": "string", "enum": ["sale", "return", "purchase", "receipt", "payment", "expense", "transfer", "reset", "customer"] },
+        "entityId": { "type": "string" },
+        "entityNumber": { "type": "string" },
+        "partyName": { "type": "string" },
+        "amount": { "type": "number" },
+        "paid": { "type": "number" },
+        "summary": { "type": "string" },
+        "details": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "action", "entityType", "entityId", "entityNumber", "partyName", "amount", "paid", "summary", "details", "createdAt"]
+    },
+    "LicensingConfig": {
+      "title": "LicensingConfig",
+      "description": "Global cloud activation settings controlled by the app owner.",
+      "type": "object",
+      "properties": {
+        "mode": { "type": "string", "enum": ["required", "disabled"] },
+        "defaultPlan": { "type": "string", "enum": ["monthly", "yearly", "lifetime"] },
+        "whatsappNumber": { "type": "string" },
+        "masterCodeHash": { "type": "string" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["mode", "defaultPlan", "whatsappNumber", "masterCodeHash", "updatedAt"]
+    },
+    "ShopLicense": {
+      "title": "ShopLicense",
+      "description": "Per-account activation license record with device ID binding and plan duration.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "email": { "type": "string" },
+        "shopName": { "type": "string" },
+        "ownerName": { "type": "string" },
+        "phone": { "type": "string" },
+        "deviceId": { "type": "string" },
+        "status": { "type": "string", "enum": ["trial", "pending", "active", "suspended"] },
+        "plan": { "type": "string", "enum": ["trial", "monthly", "yearly", "lifetime"] },
+        "expiresAtMillis": { "type": "integer" },
+        "redeemedCodeHash": { "type": "string" },
+        "note": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "email", "shopName", "deviceId", "status", "plan", "expiresAtMillis", "redeemedCodeHash", "note", "createdAt", "updatedAt"]
+    },
+    "ActivationCode": {
+      "title": "ActivationCode",
+      "description": "Single-use admin-generated activation code keyed by its SHA-256 hash.",
+      "type": "object",
+      "properties": {
+        "label": { "type": "string" },
+        "plan": { "type": "string", "enum": ["monthly", "yearly", "lifetime"] },
+        "durationDays": { "type": "integer" },
+        "targetDeviceId": { "type": "string" },
+        "used": { "type": "boolean" },
+        "usedByUid": { "type": "string" },
+        "usedByDevice": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "usedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["label", "plan", "durationDays", "targetDeviceId", "used", "usedByUid", "usedByDevice", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}/settings/{docId}": {
+      "schema": { "$ref": "#/entities/ShopSettings" },
+      "description": "Per-user shop configuration and numbering counters"
+    },
+    "/users/{userId}/accounts/{accountId}": {
+      "schema": { "$ref": "#/entities/Account" },
+      "description": "Per-user financial accounts (cash, bank, wallet)"
+    },
+    "/users/{userId}/products/{productId}": {
+      "schema": { "$ref": "#/entities/Product" },
+      "description": "Per-user product catalog and inventory"
+    },
+    "/users/{userId}/customers/{customerId}": {
+      "schema": { "$ref": "#/entities/Customer" },
+      "description": "Per-user customer directory and opening debts"
+    },
+    "/users/{userId}/suppliers/{supplierId}": {
+      "schema": { "$ref": "#/entities/Supplier" },
+      "description": "Per-user supplier directory and opening payables"
+    },
+    "/users/{userId}/invoices/{invoiceId}": {
+      "schema": { "$ref": "#/entities/Invoice" },
+      "description": "Per-user sales and return invoices"
+    },
+    "/users/{userId}/purchases/{purchaseId}": {
+      "schema": { "$ref": "#/entities/Purchase" },
+      "description": "Per-user supplier purchase invoices"
+    },
+    "/users/{userId}/vouchers/{voucherId}": {
+      "schema": { "$ref": "#/entities/Voucher" },
+      "description": "Per-user receipt, payment, expense, and transfer vouchers"
+    },
+    "/users/{userId}/held_carts/{cartId}": {
+      "schema": { "$ref": "#/entities/HeldCart" },
+      "description": "Per-user temporarily held POS carts"
+    },
+    "/users/{userId}/audit_log/{entryId}": {
+      "schema": { "$ref": "#/entities/AuditLogEntry" },
+      "description": "Immutable append-only financial movements log (no update or delete allowed)"
+    },
+    "/app_config/{docId}": {
+      "schema": { "$ref": "#/entities/LicensingConfig" },
+      "description": "Global licensing configuration (docId: licensing)"
+    },
+    "/licenses/{userId}": {
+      "schema": { "$ref": "#/entities/ShopLicense" },
+      "description": "Per-account activation license record"
+    },
+    "/activation_codes/{codeHash}": {
+      "schema": { "$ref": "#/entities/ActivationCode" },
+      "description": "Single-use activation codes keyed by SHA-256 hex digest"
+    }
+  }
+}
