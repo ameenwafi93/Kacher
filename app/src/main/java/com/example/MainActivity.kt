@@ -154,6 +154,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -306,8 +307,8 @@ private fun DaftarAppRoot(
         AuthScreen(onAuthSuccess = { currentUser = Firebase.auth.currentUser })
     } else {
         key(user.uid) {
-            val licensingRepo = remember(user.uid) {
-                val databaseId = context.getString(R.string.firestore_database_id)
+            val databaseId = stringResource(R.string.firestore_database_id)
+            val licensingRepo = remember(user.uid, databaseId) {
                 LicensingRepository(FirebaseFirestore.getInstance(databaseId))
             }
             val config by remember(licensingRepo) { licensingRepo.observeConfig() }
