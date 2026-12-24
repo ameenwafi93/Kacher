@@ -24,34 +24,70 @@ jobs:
           GOOGLE_SERVICES_JSON: ${{ secrets.GOOGLE_SERVICES_JSON }}
         run: |
           if [ ! -f app/google-services.json ]; then
-            if [ -n "$GOOGLE_SERVICES_JSON" ]; then
-              printf '%s' "$GOOGLE_SERVICES_JSON" > /tmp/gs_raw
-              if grep -q '"project_info"' /tmp/gs_raw; then
-                cp /tmp/gs_raw app/google-services.json
-                echo "Restored app/google-services.json from raw JSON secret"
-              else
-                base64 --decode /tmp/gs_raw > app/google-services.json
-                echo "Restored app/google-services.json from base64 secret"
-              fi
-              rm -f /tmp/gs_raw
-            else
-              echo "::error title=Missing app/google-services.json::app/google-services.json is missing from the GitHub repo (needed for Firebase & default_web_client_id). Add it as a repository secret named GOOGLE_SERVICES_JSON or upload app/google-services.json to your repo."
-              {
-                echo "### Missing Firebase Config (app/google-services.json)"
-                echo "Please add \`app/google-services.json\` either by:"
-                echo "1. Going to **Settings → Secrets and variables → Actions → New repository secret**"
-                echo "2. Name: \`GOOGLE_SERVICES_JSON\`"
-                echo "3. Value: paste the contents of \`app/google-services.json\` from AI Studio"
-                echo "4. Re-run this workflow!"
-              } >> "$GITHUB_STEP_SUMMARY"
+            if [ -z "$GOOGLE_SERVICES_JSON" ]; then
+              echo "::error title=Missing app/google-services.json::Add repository secret GOOGLE_SERVICES_JSON containing the full JSON content of app/google-services.json."
               exit 1
             fi
+            python3 - <<'PY'
+          import base64, json, os, sys
+
+          raw = os.environ.get("GOOGLE_SERVICES_JSON", "")
+          # Remove UTF-8 BOM and surrounding whitespace
+          cleaned = raw.lstrip("\ufeff").strip()
+          data = None
+
+          # Try raw JSON first
+          try:
+              parsed = json.loads(cleaned)
+              if isinstance(parsed, dict) and "project_info" in parsed:
+                  data = json.dumps(parsed, indent=2)
+                  print("Restored app/google-services.json from raw JSON secret")
+          except Exception:
+              pass
+
+          # Try base64-encoded JSON if raw JSON didn't parse
+          if data is None:
+              try:
+                  compact = "".join(cleaned.split())
+                  # Pad base64 if needed
+                  compact += "=" * (-len(compact) % 4)
+                  decoded = base64.b64decode(compact, validate=True).decode("utf-8").lstrip("\ufeff").strip()
+                  parsed = json.loads(decoded)
+                  if isinstance(parsed, dict) and "project_info" in parsed:
+                      data = json.dumps(parsed, indent=2)
+                      print("Restored app/google-services.json from base64 secret")
+              except Exception:
+                  pass
+
+          if data is None:
+              starts_brace = cleaned.startswith("{")
+              ends_brace = cleaned.endswith("}")
+              has_proj = "project_info" in cleaned
+              print(
+                  f"::error title=Invalid GOOGLE_SERVICES_JSON secret::"
+                  f"Length={len(cleaned)}, startsWithBrace={starts_brace}, endsWithBrace={ends_brace}, hasProjectInfo={has_proj}. "
+                  f"Open app/google-services.json in AI Studio, copy the FULL JSON text (from '{{' to '}}'), and paste it into GitHub Secret GOOGLE_SERVICES_JSON."
+              )
+              sys.exit(1)
+
+          with open("app/google-services.json", "w", encoding="utf-8") as f:
+              f.write(data)
+          PY
           fi
-          if ! grep -q '"client_type": 3' app/google-services.json && ! grep -q '"client_type":3' app/google-services.json; then
-            echo "::error title=Invalid google-services.json::app/google-services.json is missing an OAuth Web client (client_type: 3) required to generate default_web_client_id."
-            exit 1
-          fi
-          echo "Verified app/google-services.json ($(wc -c < app/google-services.json) bytes)"
+          python3 - <<'PY'
+          import json, sys
+          with open("app/google-services.json", "r", encoding="utf-8") as f:
+              obj = json.load(f)
+          has_web_client = any(
+              oc.get("client_type") == 3
+              for c in obj.get("client", [])
+              for oc in c.get("oauth_client", [])
+          )
+          if not has_web_client:
+              print("::error title=Invalid google-services.json::Missing OAuth Web client (client_type: 3) required for default_web_client_id.")
+              sys.exit(1)
+          print(f"Verified app/google-services.json (project_id={obj.get('project_info', {}).get('project_id', 'unknown')})")
+          PY
 
       - name: Set up JDK 21
         uses: actions/setup-java@v4
