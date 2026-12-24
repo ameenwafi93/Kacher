@@ -204,41 +204,31 @@ fun AuthScreen(
         ?: activeFirebaseUser?.displayName?.takeIf { it.isNotBlank() }.orEmpty()
     val registeredEmail = activeEmail.ifBlank { registeredAccount?.email.orEmpty() }
 
+    val finishAuthSuccess: () -> Unit = {
+        isLoading = false
+        quickStatusMessage = null
+        quickErrorMsg = null
+        errorMsg = null
+        PosSoundEffects.playActionSuccess()
+        onAuthSuccess()
+    }
+
     val completeBiometricUnlock: () -> Unit = {
         quickErrorMsg = null
         if (Firebase.auth.currentUser != null) {
-            scope.launch {
-                activationPrefs.setAppSessionUnlocked(true)
-                PosSoundEffects.playActionSuccess()
-                isLoading = false
-                onAuthSuccess()
-            }
+            finishAuthSuccess()
         } else {
             isLoading = true
             quickStatusMessage = "تم التحقق — جاري ربط حسابك عبر Google..."
             attemptAutoSignIn(
                 context = context,
                 credentialManager = credentialManager,
-                onAuthSuccess = {
-                    scope.launch {
-                        activationPrefs.setAppSessionUnlocked(true)
-                        PosSoundEffects.playActionSuccess()
-                        isLoading = false
-                        onAuthSuccess()
-                    }
-                },
+                onAuthSuccess = finishAuthSuccess,
                 onUnauthenticated = {
                     onGoogleSignInClicked(
                         context = context,
                         credentialManager = credentialManager,
-                        onAuthSuccess = {
-                            scope.launch {
-                                activationPrefs.setAppSessionUnlocked(true)
-                                PosSoundEffects.playActionSuccess()
-                                isLoading = false
-                                onAuthSuccess()
-                            }
-                        },
+                        onAuthSuccess = finishAuthSuccess,
                         onAuthError = { msg ->
                             isLoading = false
                             quickStatusMessage = null
@@ -315,28 +305,19 @@ fun AuthScreen(
         quickErrorMsg = null
         quickStatusMessage = null
         isLoading = true
-        scope.launch {
-            activationPrefs.clearPendingRegistration()
-            onGoogleSignInClicked(
-                context = context,
-                credentialManager = credentialManager,
-                onAuthSuccess = {
-                    scope.launch {
-                        activationPrefs.setAppSessionUnlocked(true)
-                        PosSoundEffects.playActionSuccess()
-                        isLoading = false
-                        onAuthSuccess()
-                    }
-                },
-                onAuthError = { msg ->
-                    isLoading = false
-                    quickErrorMsg = msg
-                    errorMsg = msg
-                },
-                scope = scope,
-                onAuthCancelled = { isLoading = false },
-            )
-        }
+        scope.launch { runCatching { activationPrefs.clearPendingRegistration() } }
+        onGoogleSignInClicked(
+            context = context,
+            credentialManager = credentialManager,
+            onAuthSuccess = finishAuthSuccess,
+            onAuthError = { msg ->
+                isLoading = false
+                quickErrorMsg = msg
+                errorMsg = msg
+            },
+            scope = scope,
+            onAuthCancelled = { isLoading = false },
+        )
     }
 
     BackHandler(enabled = showNewAccountFlow && hasRegisteredAccount) {
@@ -431,7 +412,7 @@ fun AuthScreen(
                 }
             }
 
-            if (hasRegisteredAccount && !showNewAccountFlow) {
+            if (hasRegisteredAccount && !showNewAccountFlow && !isLoading) {
                 RegisteredAccountGate(
                     shopName = registeredShopName,
                     ownerName = registeredOwnerName,
@@ -443,13 +424,7 @@ fun AuthScreen(
                     statusMessage = quickStatusMessage,
                     errorMessage = quickErrorMsg,
                     onBiometricUnlockClick = startBiometricOrDeviceLock,
-                    onContinueWithoutLockClick = {
-                        PosSoundEffects.playActionSuccess()
-                        scope.launch {
-                            activationPrefs.setAppSessionUnlocked(true)
-                            onAuthSuccess()
-                        }
-                    },
+                    onContinueWithoutLockClick = finishAuthSuccess,
                     onGoogleSignInClick = startGoogleEmailSignIn,
                     onOpenNewAccountClick = {
                         quickErrorMsg = null
@@ -587,6 +562,10 @@ fun AuthScreen(
                                     }
                                 }
 
+                                if (errorMsg != null) {
+                                    AuthErrorBanner(errorMsg ?: "")
+                                }
+
                                 Row(
                                     modifier = Modifier
                                         .fillMaxWidth()
@@ -644,14 +623,7 @@ fun AuthScreen(
                                             onGoogleSignInClicked(
                                                 context = context,
                                                 credentialManager = credentialManager,
-                                                onAuthSuccess = {
-                                                    scope.launch {
-                                                        activationPrefs.setAppSessionUnlocked(true)
-                                                        PosSoundEffects.playActionSuccess()
-                                                        isLoading = false
-                                                        onAuthSuccess()
-                                                    }
-                                                },
+                                                onAuthSuccess = finishAuthSuccess,
                                                 onAuthError = { msg ->
                                                     isLoading = false
                                                     errorMsg = msg

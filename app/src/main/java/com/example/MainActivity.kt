@@ -220,6 +220,7 @@ import com.google.firebase.firestore.FirebaseFirestore
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.tasks.await
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.math.roundToInt
 
 class MainActivity : ComponentActivity() {
@@ -308,6 +309,9 @@ private fun DaftarAppRoot(
             onAuthSuccess = {
                 isSessionUnlocked = true
                 currentUser = Firebase.auth.currentUser
+                scope.launch {
+                    activationPrefs.setAppSessionUnlocked(true)
+                }
             },
         )
     } else {
@@ -332,6 +336,7 @@ private fun DaftarAppRoot(
                 deviceId = dev
                 val pending = activationPrefs.getPendingRegistration()
                 val doneLocal = activationPrefs.isRegistrationCompleted(user.uid)
+                val isAdmin = LicensingConstants.isAdminEmail(user.email)
                 if (pending != null && pending.isComplete) {
                     pendingRegState = pending
                     regCompletedLocally = true
@@ -345,33 +350,50 @@ private fun DaftarAppRoot(
                         email = pending.email.ifBlank { user.email.orEmpty() },
                     )
                     activationPrefs.clearPendingRegistration()
-                    runCatching {
-                        user.updateProfile(
-                            userProfileChangeRequest { displayName = pending.ownerName },
-                        ).await()
-                    }
-                    if (!LicensingConstants.isAdminEmail(user.email)) {
+                    if (!isAdmin) {
                         activationPrefs.ensureLocalTrialStarted()
-                        licensingRepo.ensureLicenseRegistered(
-                            email = pending.email.ifBlank { user.email.orEmpty() },
-                            shopName = pending.shopName,
-                            ownerName = pending.ownerName,
-                            phone = pending.phone,
-                            deviceId = dev,
-                        )
+                    }
+                    // Enter the app immediately without blocking on remote Firestore/Auth network calls
+                    regCheckDone = true
+                    launch {
+                        runCatching {
+                            withTimeoutOrNull(10_000L) {
+                                user.updateProfile(
+                                    userProfileChangeRequest { displayName = pending.ownerName },
+                                ).await()
+                            }
+                        }
+                        if (!isAdmin) {
+                            withTimeoutOrNull(12_000L) {
+                                licensingRepo.ensureLicenseRegistered(
+                                    email = pending.email.ifBlank { user.email.orEmpty() },
+                                    shopName = pending.shopName,
+                                    ownerName = pending.ownerName,
+                                    phone = pending.phone,
+                                    deviceId = dev,
+                                )
+                            }
+                        }
                     }
                 } else {
                     regCompletedLocally = doneLocal
-                    if (!LicensingConstants.isAdminEmail(user.email)) {
+                    if (!isAdmin) {
                         activationPrefs.ensureLocalTrialStarted()
-                        licensingRepo.ensureLicenseRegistered(
-                            email = user.email.orEmpty(),
-                            shopName = "",
-                            deviceId = dev,
-                        )
+                    }
+                    // Enter the app immediately without blocking on remote Firestore network calls
+                    regCheckDone = true
+                    if (!isAdmin) {
+                        launch {
+                            withTimeoutOrNull(12_000L) {
+                                licensingRepo.ensureLicenseRegistered(
+                                    email = user.email.orEmpty(),
+                                    shopName = "",
+                                    deviceId = dev,
+                                )
+                            }
+                        }
                     }
                 }
-                regCheckDone = true
             }
 
             val redeemCode: suspend (String) -> String? = { raw ->

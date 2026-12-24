@@ -9,25 +9,45 @@ import androidx.credentials.CredentialManager
 import androidx.credentials.CustomCredential
 import androidx.credentials.GetCredentialRequest
 import androidx.credentials.exceptions.GetCredentialCancellationException
+import androidx.credentials.exceptions.NoCredentialException
 import com.example.R
 import com.google.android.libraries.identity.googleid.GetGoogleIdOption
 import com.google.android.libraries.identity.googleid.GetSignInWithGoogleOption
 import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential
 import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential.Companion.TYPE_GOOGLE_ID_TOKEN_CREDENTIAL
 import com.google.firebase.Firebase
+import com.google.firebase.FirebaseNetworkException
 import com.google.firebase.auth.GoogleAuthProvider
 import com.google.firebase.auth.auth
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.tasks.await
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeout
 
 tailrec fun Context?.findActivity(): Activity? = when (this) {
     is Activity -> this
     is ContextWrapper -> baseContext.findActivity()
     else -> null
+}
+
+private fun friendlyGoogleAuthError(e: Exception): String {
+    val raw = e.localizedMessage.orEmpty()
+    return when {
+        e is NoCredentialException ->
+            "لم يتم العثور على حساب Google جاهز على هذا الجهاز. تأكد من إضافة حساب Google في إعدادات الهاتف."
+        e is FirebaseNetworkException || raw.contains("network", ignoreCase = true) ->
+            "تعذّر الاتصال بالإنترنت لإكمال الدخول. تحقق من الشبكة وحاول مجدداً."
+        raw.contains("10:") || raw.contains("DEVELOPER_ERROR", ignoreCase = true) ->
+            "خطأ في إعدادات توقيع التطبيق مع Google (SHA-1)."
+        raw.contains("12500") || raw.contains("12501") ->
+            "تعذّر إكمال الدخول بحساب Google. تأكد من تحديث خدمات Google Play."
+        raw.isNotBlank() -> raw
+        else -> "فشل تسجيل الدخول عبر Google."
+    }
 }
 
 fun attemptAutoSignIn(
@@ -64,15 +84,23 @@ fun attemptAutoSignIn(
             val cred = credentialManager.getCredential(activity, request).credential
             if (cred is CustomCredential && cred.type == TYPE_GOOGLE_ID_TOKEN_CREDENTIAL) {
                 val token = GoogleIdTokenCredential.createFrom(cred.data).idToken
-                Firebase.auth.signInWithCredential(GoogleAuthProvider.getCredential(token, null)).await()
-                onAuthSuccess()
+                withTimeout(20_000L) {
+                    Firebase.auth.signInWithCredential(GoogleAuthProvider.getCredential(token, null)).await()
+                }
+                withContext(Dispatchers.Main) {
+                    onAuthSuccess()
+                }
             } else {
-                onUnauthenticated()
+                withContext(Dispatchers.Main) {
+                    onUnauthenticated()
+                }
             }
         } catch (e: CancellationException) {
             throw e
         } catch (_: Exception) {
-            onUnauthenticated()
+            withContext(Dispatchers.Main) {
+                onUnauthenticated()
+            }
         }
     }
 }
@@ -102,21 +130,35 @@ fun onGoogleSignInClicked(
     scope.launch {
         try {
             val cred = credentialManager.getCredential(activity, request).credential
-            if (cred is CustomCredential && cred.type == TYPE_GOOGLE_ID_TOKEN_CREDENTIAL) {
-                val token = GoogleIdTokenCredential.createFrom(cred.data).idToken
-                Firebase.auth.signInWithCredential(GoogleAuthProvider.getCredential(token, null)).await()
-                onAuthSuccess()
+            val isGoogleToken = cred is CustomCredential &&
+                (cred.type == TYPE_GOOGLE_ID_TOKEN_CREDENTIAL || cred.type.contains("GOOGLE_ID_TOKEN"))
+            if (isGoogleToken) {
+                val token = GoogleIdTokenCredential.createFrom((cred as CustomCredential).data).idToken
+                withTimeout(20_000L) {
+                    Firebase.auth.signInWithCredential(GoogleAuthProvider.getCredential(token, null)).await()
+                }
+                withContext(Dispatchers.Main) {
+                    onAuthSuccess()
+                }
             } else {
-                onAuthError("نوع بيانات الدخول غير مدعوم.")
+                Log.e("Auth", "Unsupported credential type: ${cred.javaClass.simpleName} / ${cred.type}")
+                withContext(Dispatchers.Main) {
+                    onAuthError("نوع بيانات الدخول غير مدعوم (${cred.type}).")
+                }
             }
         } catch (e: GetCredentialCancellationException) {
             Log.w("Auth", "Google Sign-In flow cancelled or dismissed: ${e.message}", e)
-            onAuthCancelled()
+            withContext(Dispatchers.Main) {
+                onAuthCancelled()
+            }
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
             Log.e("Auth", "Google Sign-In failed", e)
-            onAuthError(e.localizedMessage ?: "فشل تسجيل الدخول عبر Google.")
+            val msg = friendlyGoogleAuthError(e)
+            withContext(Dispatchers.Main) {
+                onAuthError(msg)
+            }
         }
     }
 }
@@ -134,7 +176,9 @@ fun signOutUser(
                 Log.w("Auth", "Failed to clear credential state: ${e.message}")
             } finally {
                 Firebase.auth.signOut()
-                onSignOutComplete()
+                withContext(Dispatchers.Main) {
+                    onSignOutComplete()
+                }
             }
         }
     }
