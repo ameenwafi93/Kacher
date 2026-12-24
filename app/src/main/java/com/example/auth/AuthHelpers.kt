@@ -32,7 +32,6 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import java.security.MessageDigest
 
-private const val EXPECTED_GOOGLE_SHA1 = "8E:93:FD:82:57:23:2C:24:14:77:C1:01:5D:18:8C:D8:CF:BE:7F:43"
 
 tailrec fun Context?.findActivity(): Activity? = when (this) {
     is Activity -> this
@@ -75,20 +74,19 @@ private fun friendlyGoogleAuthError(e: Exception, appSha1: String?): String {
         is GetCredentialException -> "${e.errorMessage ?: e.localizedMessage.orEmpty()}".trim()
         else -> e.localizedMessage.orEmpty().trim()
     }
-    val shaMismatch = !appSha1.isNullOrBlank() && !appSha1.equals(EXPECTED_GOOGLE_SHA1, ignoreCase = true)
     return when {
-        shaMismatch ->
-            "توقيع نسخة APK المثبّتة غير مطابق لإعدادات Google.\nالمتوقع: $EXPECTED_GOOGLE_SHA1\nالحالي: $appSha1"
         e is NoCredentialException ->
             "لم يتم العثور على حساب Google جاهز على هذا الجهاز. تأكد من إضافة حساب Google في إعدادات الهاتف."
         e is FirebaseNetworkException || raw.contains("network", ignoreCase = true) ->
             "تعذّر الاتصال بالإنترنت لإكمال الدخول. تحقق من الشبكة وحاول مجدداً."
         raw.contains("28444") || raw.contains("10:") || raw.contains("DEVELOPER_ERROR", ignoreCase = true) ->
-            "خطأ في ربط التطبيق مع Google (SHA-1). ${appSha1?.let { "التوقيع الحالي: $it" }.orEmpty()}"
+            "توقيع هذه النسخة غير مسجّل في Firebase.\nأضف هذا SHA-1 في Firebase:\n${appSha1.orEmpty()}"
         raw.contains("12500") || raw.contains("12501") ->
             "تعذّر إكمال الدخول بحساب Google. تأكد من تحديث خدمات Google Play."
-        raw.isNotBlank() -> raw
-        else -> "فشل تسجيل الدخول عبر Google."
+        raw.isNotBlank() ->
+            if (!appSha1.isNullOrBlank()) "$raw\nSHA-1: $appSha1" else raw
+        else ->
+            "فشل تسجيل الدخول عبر Google." + (appSha1?.let { "\nSHA-1: $it" }.orEmpty())
     }
 }
 
@@ -184,7 +182,6 @@ fun onGoogleSignInClicked(
         return
     }
     val appSha1 = getAppSigningSha1(activity)
-    val shaMismatch = !appSha1.isNullOrBlank() && !appSha1.equals(EXPECTED_GOOGLE_SHA1, ignoreCase = true)
 
     val signInOption = GetSignInWithGoogleOption.Builder(serverClientId = clientId).build()
     val primaryRequest = GetCredentialRequest.Builder()
@@ -202,9 +199,6 @@ fun onGoogleSignInClicked(
             Log.w("Auth", "Google Sign-In cancelled/error: raw='$raw' sha1='$appSha1'", e)
             withContext(Dispatchers.Main) {
                 when {
-                    shaMismatch -> onAuthError(
-                        "توقيع نسخة APK المثبّتة غير مطابق لإعدادات Google.\nالمتوقع: $EXPECTED_GOOGLE_SHA1\nالحالي: $appSha1"
-                    )
                     isCancellationLikelyError(raw) -> onAuthError(
                         "فشل التحقق من Google: $raw" + (appSha1?.let { "\nSHA-1: $it" }.orEmpty())
                     )
@@ -233,7 +227,7 @@ fun onGoogleSignInClicked(
                 val raw = (fallbackCancel.errorMessage ?: fallbackCancel.localizedMessage)?.toString().orEmpty().trim()
                 withContext(Dispatchers.Main) {
                     when {
-                        shaMismatch || isCancellationLikelyError(raw) ->
+                        isCancellationLikelyError(raw) ->
                             onAuthError(friendlyGoogleAuthError(fallbackCancel, appSha1))
                         else -> onAuthCancelled()
                     }

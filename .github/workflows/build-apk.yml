@@ -122,20 +122,62 @@ jobs:
           fi
 
       - name: Restore debug keystore
+        env:
+          DEBUG_KEYSTORE_BASE64: ${{ secrets.DEBUG_KEYSTORE_BASE64 || secrets.DEBUG_KEYSTORE }}
         run: |
           if [ -f debug.keystore.base64 ]; then
             base64 --decode debug.keystore.base64 > debug.keystore
-            echo "Restored debug.keystore ($(wc -c < debug.keystore) bytes)"
+            echo "Restored debug.keystore from repo file ($(wc -c < debug.keystore) bytes)"
+          elif [ -n "$DEBUG_KEYSTORE_BASE64" ]; then
+            python3 - <<'PY'
+          import base64, os, sys
+
+          raw = os.environ.get("DEBUG_KEYSTORE_BASE64", "").lstrip("\ufeff")
+          compact = "".join(raw.split())
+          compact += "=" * (-len(compact) % 4)
+          try:
+              decoded = base64.b64decode(compact, validate=True)
+          except Exception as exc:
+              print(f"::error title=Invalid DEBUG_KEYSTORE_BASE64 secret::Failed to decode base64 ({exc}). Copy the full text of debug.keystore.base64 into GitHub secret DEBUG_KEYSTORE_BASE64.")
+              sys.exit(1)
+
+          with open("debug.keystore", "wb") as f:
+              f.write(decoded)
+          print(f"Restored debug.keystore from GitHub secret ({len(decoded)} bytes)")
+          PY
           else
-            echo "::error title=Missing debug.keystore.base64::debug.keystore.base64 is missing from the repository. Sync all project files from AI Studio to GitHub so the APK uses the registered Google Sign-In keystore."
+            echo "::error title=Missing DEBUG_KEYSTORE_BASE64::Run the 'Create Permanent Signing Key' workflow once (on a private repo), save the generated text as GitHub secret DEBUG_KEYSTORE_BASE64, and add its SHA-1 in Firebase Console."
             exit 1
           fi
           SHA1=$(keytool -list -v -keystore debug.keystore -storepass android -alias androiddebugkey 2>/dev/null | awk '/SHA1:/ {print $2}')
-          echo "Keystore SHA-1: $SHA1"
-          EXPECTED="8E:93:FD:82:57:23:2C:24:14:77:C1:01:5D:18:8C:D8:CF:BE:7F:43"
-          if [ "$SHA1" != "$EXPECTED" ]; then
-            echo "::warning title=Keystore SHA-1 mismatch::Expected $EXPECTED but got $SHA1. Google Sign-In and in-place updates may fail."
+          SHA256=$(keytool -list -v -keystore debug.keystore -storepass android -alias androiddebugkey 2>/dev/null | awk '/SHA256:/ {print $2}')
+          if [ -z "$SHA1" ]; then
+            echo "::error title=Invalid debug.keystore::Could not read alias 'androiddebugkey' from debug.keystore. Verify DEBUG_KEYSTORE_BASE64 contains the exact base64 text of your keystore."
+            exit 1
           fi
+          echo "Keystore SHA-1: $SHA1"
+          echo "Keystore SHA-256: $SHA256"
+          {
+            echo "### APK Signing Fingerprint"
+            echo "- **SHA-1:** \`$SHA1\`"
+            echo "- **SHA-256:** \`$SHA256\`"
+          } >> "$GITHUB_STEP_SUMMARY"
+          python3 - "$SHA1" <<'PY'
+          import json, sys
+          sha1_norm = sys.argv[1].replace(":", "").lower()
+          with open("app/google-services.json", "r", encoding="utf-8") as f:
+              obj = json.load(f)
+          registered = {
+              oc.get("android_info", {}).get("certificate_hash", "").replace(":", "").lower()
+              for c in obj.get("client", [])
+              for oc in c.get("oauth_client", [])
+              if oc.get("client_type") == 1
+          }
+          if sha1_norm not in registered:
+              print(f"::warning title=SHA-1 not listed in google-services.json::Add {sys.argv[1]} in Firebase Console -> Project settings -> Your apps -> com.aistudio.daftar.kmxzqp -> Add fingerprint, or Google Sign-In may fail.")
+          else:
+              print("Keystore SHA-1 matches app/google-services.json!")
+          PY
 
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
