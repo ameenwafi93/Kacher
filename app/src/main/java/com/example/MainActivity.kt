@@ -291,7 +291,7 @@ private fun DaftarAppRoot(
     val scope = rememberCoroutineScope()
     val credentialManager = remember(context) { CredentialManager.create(context) }
     var currentUser by remember { mutableStateOf(Firebase.auth.currentUser) }
-    val isSessionUnlocked by activationPrefs.appSessionUnlocked.collectAsStateWithLifecycle(initialValue = true)
+    var isSessionUnlocked by rememberSaveable { mutableStateOf(false) }
 
     DisposableEffect(Unit) {
         val auth = Firebase.auth
@@ -304,7 +304,12 @@ private fun DaftarAppRoot(
 
     val user = currentUser
     if (user == null || !isSessionUnlocked) {
-        AuthScreen(onAuthSuccess = { currentUser = Firebase.auth.currentUser })
+        AuthScreen(
+            onAuthSuccess = {
+                isSessionUnlocked = true
+                currentUser = Firebase.auth.currentUser
+            },
+        )
     } else {
         key(user.uid) {
             val databaseId = stringResource(R.string.firestore_database_id)
@@ -468,6 +473,7 @@ private fun DaftarAppRoot(
                         licensingRepo = licensingRepo,
                         licensingConfig = config,
                         onActivateCode = redeemCode,
+                        onLockSession = { isSessionUnlocked = false },
                     )
                 }
             }
@@ -524,6 +530,7 @@ private fun DaftarShell(
     licensingRepo: LicensingRepository,
     licensingConfig: LicensingConfig,
     onActivateCode: suspend (String) -> String?,
+    onLockSession: () -> Unit,
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -604,6 +611,7 @@ private fun DaftarShell(
 
     val handleSignOut: () -> Unit = {
         PosSoundEffects.playNavTap()
+        onLockSession()
         scope.launch {
             activationPrefs.setAppSessionUnlocked(false)
         }
@@ -611,6 +619,7 @@ private fun DaftarShell(
 
     val handleSwitchGoogleAccount: () -> Unit = {
         PosSoundEffects.playNavTap()
+        onLockSession()
         scope.launch {
             activationPrefs.setAppSessionUnlocked(false)
             signOutUser(credentialManager, scope)
@@ -634,7 +643,7 @@ private fun DaftarShell(
             initialPhone = successLedger.settings.phone,
             initialEmail = successLedger.settings.email.ifBlank { userEmail.orEmpty() },
             isSaving = isBusy,
-            onSaveRegistration = { regShop, regOwner, regPhone, regEmail, regPwHash ->
+            onSaveRegistration = { regShop, regOwner, regPhone, regEmail ->
                 viewModel.applyRegistrationProfile(regShop, regOwner, regPhone, regEmail) {
                     localRegDone = true
                     scope.launch {
@@ -642,7 +651,7 @@ private fun DaftarShell(
                         activationPrefs.saveAccountCredential(
                             uid = currentUserId,
                             username = regOwner,
-                            passwordHash = regPwHash,
+                            passwordHash = "",
                             shopName = regShop,
                             phone = regPhone,
                             email = regEmail.ifBlank { userEmail.orEmpty() },

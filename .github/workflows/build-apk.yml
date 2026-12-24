@@ -21,7 +21,7 @@ jobs:
 
       - name: Verify or restore google-services.json
         env:
-          GOOGLE_SERVICES_JSON: ${{ secrets.GOOGLE_SERVICES_JSON }}
+          GOOGLE_SERVICES_JSON: ${{ secrets.GOOGLE_SERVICES_JSON || secrets.GOOGLE }}
         run: |
           if [ ! -f app/google-services.json ]; then
             if [ -z "$GOOGLE_SERVICES_JSON" ]; then

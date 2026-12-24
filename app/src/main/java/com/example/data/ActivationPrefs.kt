@@ -384,6 +384,7 @@ class ActivationPreferences(private val context: Context) {
     private val completedRegUidsKey = stringPreferencesKey("completed_reg_uids")
     private val savedAccountsJsonKey = stringPreferencesKey("saved_account_credentials_json")
     private val sessionUnlockedKey = booleanPreferencesKey("app_session_unlocked")
+    private val biometricLoginEnabledKey = booleanPreferencesKey("biometric_login_enabled")
 
     val appSessionUnlocked: Flow<Boolean> = context.activationDataStore.data.map { prefs ->
         prefs[sessionUnlockedKey] ?: true
@@ -395,6 +396,19 @@ class ActivationPreferences(private val context: Context) {
     suspend fun setAppSessionUnlocked(unlocked: Boolean) {
         context.activationDataStore.edit { prefs ->
             prefs[sessionUnlockedKey] = unlocked
+        }
+    }
+
+    val biometricLoginEnabled: Flow<Boolean> = context.activationDataStore.data.map { prefs ->
+        prefs[biometricLoginEnabledKey] ?: false
+    }
+
+    suspend fun isBiometricLoginEnabled(): Boolean =
+        context.activationDataStore.data.first()[biometricLoginEnabledKey] ?: false
+
+    suspend fun setBiometricLoginEnabled(enabled: Boolean) {
+        context.activationDataStore.edit { prefs ->
+            prefs[biometricLoginEnabledKey] = enabled
         }
     }
 
@@ -417,7 +431,6 @@ class ActivationPreferences(private val context: Context) {
             val list = parseSavedAccounts(prefs[savedAccountsJsonKey].orEmpty()).toMutableList()
             val existing = list.firstOrNull { it.uid == cleanUid }
             val resolvedHash = passwordHash.ifBlank { existing?.passwordHash.orEmpty() }
-            if (resolvedHash.length != 64) return@edit
             list.removeAll { it.uid == cleanUid }
             list.add(
                 0,

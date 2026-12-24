@@ -47,33 +47,43 @@ object PosSoundEffects {
     private val actionSuccessSamples: ShortArray by lazy { buildActionSuccessChime() }
     private val deleteActionSamples: ShortArray by lazy { buildDeleteDrop() }
 
+    @Volatile
+    private var initStarted = false
+
     fun init(context: Context) {
-        if (soundPool != null) return
+        if (soundPool != null || initStarted) return
+        val appContext = context.applicationContext
         synchronized(initLock) {
-            if (soundPool != null) return
-            try {
-                val appContext = context.applicationContext
-                val attrs = AudioAttributes.Builder()
-                    .setUsage(AudioAttributes.USAGE_MEDIA)
-                    .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
-                    .build()
-                val pool = SoundPool.Builder()
-                    .setMaxStreams(6)
-                    .setAudioAttributes(attrs)
-                    .build()
-                pool.setOnLoadCompleteListener { _, sampleId, status ->
-                    if (status == 0) {
-                        loadedSoundIds.add(sampleId)
+            if (soundPool != null || initStarted) return
+            initStarted = true
+        }
+        executor.execute {
+            synchronized(initLock) {
+                if (soundPool != null) return@execute
+                try {
+                    val attrs = AudioAttributes.Builder()
+                        .setUsage(AudioAttributes.USAGE_MEDIA)
+                        .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                        .build()
+                    val pool = SoundPool.Builder()
+                        .setMaxStreams(6)
+                        .setAudioAttributes(attrs)
+                        .build()
+                    pool.setOnLoadCompleteListener { _, sampleId, status ->
+                        if (status == 0) {
+                            loadedSoundIds.add(sampleId)
+                        }
                     }
-                }
-                EffectType.entries.forEach { effect ->
-                    val id = pool.load(appContext, effect.rawResId, 1)
-                    if (id > 0) {
-                        soundIds[effect] = id
+                    EffectType.entries.forEach { effect ->
+                        val id = pool.load(appContext, effect.rawResId, 1)
+                        if (id > 0) {
+                            soundIds[effect] = id
+                        }
                     }
+                    soundPool = pool
+                } catch (_: Throwable) {
+                    initStarted = false
                 }
-                soundPool = pool
-            } catch (_: Throwable) {
             }
         }
     }

@@ -1,5 +1,8 @@
 package com.example.ui.screens
 
+import android.app.Activity
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -33,6 +36,7 @@ import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.Edit
+import androidx.compose.material.icons.outlined.Fingerprint
 import androidx.compose.material.icons.outlined.FormatSize
 import androidx.compose.material.icons.outlined.Key
 import androidx.compose.material.icons.outlined.Lock
@@ -59,6 +63,8 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -80,7 +86,16 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.auth.DeviceAuthCapabilities
+import com.example.auth.authenticateWithBiometricOrDeviceLock
+import com.example.auth.createDeviceCredentialIntent
+import com.example.auth.findActivity
+import com.example.auth.getDeviceAuthCapabilities
+import com.example.auth.openDeviceSecuritySettings
 import com.example.data.Account
 import com.example.data.AccountingEngine
 import com.example.data.ActivationPreferences
@@ -97,7 +112,9 @@ import java.util.Date
 import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.roundToInt
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import com.example.data.fmtMoney
 import com.example.data.fmtQty
 import com.example.data.parseArabicNum
@@ -666,6 +683,37 @@ fun SettingsScreen(
     val activationPrefs = remember(context) { ActivationPreferences(context) }
     val resetPinState by activationPrefs.resetPinState.collectAsStateWithLifecycle(initialValue = ResetPinState())
     val savedAccounts by activationPrefs.savedAccounts.collectAsStateWithLifecycle(initialValue = emptyList())
+    val biometricLoginEnabled by activationPrefs.biometricLoginEnabled.collectAsStateWithLifecycle(initialValue = false)
+    val lifecycleOwner = LocalLifecycleOwner.current
+    var deviceAuth by remember { mutableStateOf(DeviceAuthCapabilities.Default) }
+    LaunchedEffect(context) {
+        deviceAuth = withContext(Dispatchers.IO) { getDeviceAuthCapabilities(context) }
+    }
+    DisposableEffect(lifecycleOwner, context) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                scope.launch {
+                    val fresh = withContext(Dispatchers.IO) { getDeviceAuthCapabilities(context) }
+                    deviceAuth = fresh
+                }
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+    var biometricSettingsError by remember { mutableStateOf<String?>(null) }
+    val biometricEnableLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartActivityForResult(),
+    ) { result ->
+        if (result.resultCode == Activity.RESULT_OK) {
+            scope.launch {
+                activationPrefs.setBiometricLoginEnabled(true)
+                biometricSettingsError = null
+                PosSoundEffects.playActionSuccess()
+                viewModel.notify("تم تفعيل الدخول بالبصمة أو رمز/نمط الجوال")
+            }
+        }
+    }
     val currentSavedAccount = remember(savedAccounts, currentUserId) {
         savedAccounts.firstOrNull { it.uid == currentUserId }
     }
@@ -683,7 +731,6 @@ fun SettingsScreen(
     var showResetPinAdminCode by remember { mutableStateOf(false) }
     var showRenewDialog by remember { mutableStateOf(false) }
     var showPasswordSetupDialog by remember { mutableStateOf(false) }
-    var showAccountPasswordDialog by remember { mutableStateOf(false) }
 
     Column(
         modifier = Modifier
@@ -1293,39 +1340,137 @@ fun SettingsScreen(
             ) {
                 Text("الحساب السحابي", style = MaterialTheme.typography.titleMedium)
                 StatusPill(
-                    text = if (currentSavedAccount != null) "كلمة سر الدخول مفعّلة" else "بدون كلمة سر دخول",
-                    tone = if (currentSavedAccount != null) PillTone.GOOD else PillTone.WARN,
+                    text = if (biometricLoginEnabled) "القفل السريع مفعّل" else "القفل السريع متوقف",
+                    tone = if (biometricLoginEnabled) PillTone.GOOD else PillTone.BRAND,
                 )
             }
             if (!userEmail.isNullOrBlank()) {
                 Spacer(modifier = Modifier.height(4.dp))
                 Text(userEmail, style = MaterialTheme.typography.bodySmall, color = tokens.muted)
             }
-            Spacer(modifier = Modifier.height(6.dp))
-            Text(
-                text = if (currentSavedAccount != null) {
-                    "يمكنك تسجيل الدخول باسم المستخدم (${currentSavedAccount.username}) وكلمة السر."
-                } else {
-                    "تم إنشاء هذا الحساب سابقاً بدون كلمة سر — يمكنك إضافتها الآن لتسجيل الدخول باسم المستخدم وكلمة السر."
-                },
-                style = MaterialTheme.typography.bodySmall,
-                color = tokens.muted,
-            )
             Spacer(modifier = Modifier.height(10.dp))
-            Button(
-                onClick = { showAccountPasswordDialog = true },
-                enabled = !isBusy && currentUserId.isNotBlank(),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(48.dp)
-                    .testTag("settings_account_password_button"),
-                shape = RoundedCornerShape(10.dp),
+            Surface(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(12.dp),
+                color = if (biometricLoginEnabled && deviceAuth.canAuthenticate) tokens.brandSoft else tokens.surface2,
+                border = BorderStroke(
+                    1.dp,
+                    if (biometricLoginEnabled && deviceAuth.canAuthenticate) {
+                        MaterialTheme.colorScheme.primary.copy(alpha = 0.25f)
+                    } else {
+                        tokens.line
+                    },
+                ),
             ) {
-                Icon(Icons.Outlined.Key, contentDescription = null, modifier = Modifier.size(18.dp))
-                Spacer(modifier = Modifier.width(8.dp))
-                Text(if (currentSavedAccount == null) "إضافة كلمة سر للحساب" else "تغيير كلمة سر الحساب")
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.Fingerprint,
+                        contentDescription = null,
+                        tint = if (biometricLoginEnabled && deviceAuth.canAuthenticate) {
+                            MaterialTheme.colorScheme.primary
+                        } else {
+                            tokens.muted
+                        },
+                        modifier = Modifier.size(22.dp),
+                    )
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "الدخول بالبصمة أو الرمز / النمط",
+                            style = MaterialTheme.typography.bodyMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onSurface,
+                        )
+                        Text(
+                            text = deviceAuth.statusLabel,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = tokens.muted,
+                        )
+                    }
+                    Switch(
+                        checked = biometricLoginEnabled,
+                        onCheckedChange = { enable ->
+                            biometricSettingsError = null
+                            if (!enable) {
+                                scope.launch {
+                                    activationPrefs.setBiometricLoginEnabled(false)
+                                    PosSoundEffects.playNavTap()
+                                    viewModel.notify("تم إيقاف قفل البصمة والرمز/النمط")
+                                }
+                            } else {
+                                val activity = context.findActivity()
+                                val liveCaps = getDeviceAuthCapabilities(activity ?: context)
+                                deviceAuth = liveCaps
+                                if (!liveCaps.canAuthenticate) {
+                                    PosSoundEffects.playBarcodeWarning()
+                                    biometricSettingsError = "لم يكتشف النظام بصمة أو رمز/نمط قفل شاشة مفعّل على هذا الجهاز. إذا كنت تستخدم المعاينة/المحاكي فالقفل غير مفعّل عليه."
+                                } else if (activity == null) {
+                                    biometricSettingsError = "تعذّر فتح نافذة التحقق على هذا الجهاز."
+                                } else {
+                                    val title = "تفعيل قفل كاشير غزة برو"
+                                    val subtitle = "أكّد هويتك بالبصمة أو رمز/نمط الجوال لتفعيل الدخول السريع"
+                                    authenticateWithBiometricOrDeviceLock(
+                                        activity = activity,
+                                        title = title,
+                                        subtitle = subtitle,
+                                        onSuccess = {
+                                            scope.launch {
+                                                activationPrefs.setBiometricLoginEnabled(true)
+                                                PosSoundEffects.playActionSuccess()
+                                                viewModel.notify("تم تفعيل الدخول بالبصمة أو رمز/نمط الجوال")
+                                            }
+                                        },
+                                        onCancel = {},
+                                        onError = { msg ->
+                                            PosSoundEffects.playBarcodeWarning()
+                                            biometricSettingsError = msg
+                                        },
+                                        onFallbackDeviceCredential = {
+                                            val intent = createDeviceCredentialIntent(
+                                                context = activity,
+                                                title = title,
+                                                subtitle = subtitle,
+                                            )
+                                            if (intent != null) {
+                                                biometricEnableLauncher.launch(intent)
+                                            } else {
+                                                PosSoundEffects.playBarcodeWarning()
+                                                biometricSettingsError = "تعذّر فتح شاشة رمز/نمط القفل على هذا الجهاز."
+                                            }
+                                        },
+                                    )
+                                }
+                            }
+                        },
+                        modifier = Modifier.testTag("settings_biometric_login_switch"),
+                    )
+                }
             }
-            Spacer(modifier = Modifier.height(8.dp))
+            if (biometricSettingsError != null) {
+                Spacer(modifier = Modifier.height(6.dp))
+                Text(
+                    text = biometricSettingsError ?: "",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = tokens.bad,
+                )
+            }
+            if (!deviceAuth.canAuthenticate && deviceAuth != DeviceAuthCapabilities.Default) {
+                Spacer(modifier = Modifier.height(6.dp))
+                TextButton(
+                    onClick = { openDeviceSecuritySettings(context) },
+                    modifier = Modifier.height(48.dp).testTag("open_security_settings_button"),
+                ) {
+                    Icon(Icons.Outlined.Lock, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text("فتح إعدادات أمان وقفل الجوال", style = MaterialTheme.typography.labelLarge)
+                }
+            }
+            Spacer(modifier = Modifier.height(10.dp))
             OutlinedButton(
                 onClick = onSignOut,
                 modifier = Modifier.fillMaxWidth().height(48.dp),
@@ -1333,7 +1478,7 @@ fun SettingsScreen(
             ) {
                 Icon(Icons.Outlined.Logout, contentDescription = null, modifier = Modifier.size(18.dp))
                 Spacer(modifier = Modifier.width(8.dp))
-                Text("تسجيل الخروج")
+                Text("قفل الجلسة / تسجيل الخروج")
             }
         }
 
@@ -1590,126 +1735,6 @@ fun SettingsScreen(
             dismissButton = {
                 TextButton(
                     onClick = { showPasswordSetupDialog = false },
-                    modifier = Modifier.height(48.dp),
-                ) { Text("إلغاء") }
-            },
-        )
-    }
-
-    if (showAccountPasswordDialog) {
-        val defaultUsername = currentSavedAccount?.username
-            ?.ifBlank { ownerName.trim() }
-            ?: ownerName.trim().ifBlank { userDisplayName.orEmpty().trim() }
-        var accUsername by remember(defaultUsername) { mutableStateOf(defaultUsername) }
-        var accNewPw by remember { mutableStateOf("") }
-        var accConfirmPw by remember { mutableStateOf("") }
-        var showAccPw by remember { mutableStateOf(false) }
-        var accError by remember { mutableStateOf<String?>(null) }
-
-        AlertDialog(
-            onDismissRequest = { showAccountPasswordDialog = false },
-            title = { Text(if (currentSavedAccount == null) "إضافة كلمة سر للحساب" else "تغيير كلمة سر الحساب") },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(
-                        text = "تُستخدم كلمة السر هذه لتسجيل الدخول للحساب باسم المستخدم وكلمة السر.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = tokens.muted,
-                    )
-                    OutlinedTextField(
-                        value = accUsername,
-                        onValueChange = { accUsername = it; accError = null },
-                        label = { Text("اسم المستخدم *") },
-                        placeholder = { Text("اسم الدخول للحساب") },
-                        leadingIcon = { Icon(Icons.Outlined.PersonOutline, contentDescription = null) },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth().testTag("account_pw_username_input"),
-                        shape = RoundedCornerShape(10.dp),
-                    )
-                    OutlinedTextField(
-                        value = accNewPw,
-                        onValueChange = { accNewPw = it; accError = null },
-                        label = { Text("كلمة السر الجديدة *") },
-                        leadingIcon = { Icon(Icons.Outlined.Lock, contentDescription = null) },
-                        singleLine = true,
-                        visualTransformation = if (showAccPw) VisualTransformation.None else PasswordVisualTransformation(),
-                        trailingIcon = {
-                            IconButton(onClick = { showAccPw = !showAccPw }) {
-                                Icon(
-                                    imageVector = if (showAccPw) Icons.Outlined.VisibilityOff else Icons.Outlined.Visibility,
-                                    contentDescription = if (showAccPw) "إخفاء" else "إظهار",
-                                )
-                            }
-                        },
-                        modifier = Modifier.fillMaxWidth().testTag("account_pw_new_input"),
-                        shape = RoundedCornerShape(10.dp),
-                    )
-                    OutlinedTextField(
-                        value = accConfirmPw,
-                        onValueChange = { accConfirmPw = it; accError = null },
-                        label = { Text("تأكيد كلمة السر *") },
-                        leadingIcon = { Icon(Icons.Outlined.Lock, contentDescription = null) },
-                        singleLine = true,
-                        visualTransformation = if (showAccPw) VisualTransformation.None else PasswordVisualTransformation(),
-                        isError = accError != null,
-                        supportingText = accError?.let { msg -> { Text(msg) } },
-                        modifier = Modifier.fillMaxWidth().testTag("account_pw_confirm_input"),
-                        shape = RoundedCornerShape(10.dp),
-                    )
-                }
-            },
-            confirmButton = {
-                Button(
-                    onClick = {
-                        val cleanUser = accUsername.trim()
-                        val cleanPw = accNewPw.trim()
-                        val cleanConfirm = accConfirmPw.trim()
-                        when {
-                            cleanUser.isEmpty() -> accError = "يرجى إدخال اسم المستخدم"
-                            cleanPw.length < 4 -> accError = "كلمة السر يجب أن لا تقل عن 4 أحرف أو أرقام"
-                            cleanPw != cleanConfirm -> accError = "كلمتا السر غير متطابقتين"
-                            else -> {
-                                scope.launch {
-                                    val pwHash = LicensingConstants.sha256Hex(cleanPw)
-                                    val resolvedEmail = email.trim().ifBlank { s.email.ifBlank { userEmail.orEmpty() } }
-                                    activationPrefs.saveAccountCredential(
-                                        uid = currentUserId,
-                                        username = cleanUser,
-                                        passwordHash = pwHash,
-                                        shopName = shopName.trim().ifBlank { s.shopName },
-                                        phone = phone.trim().ifBlank { s.phone },
-                                        email = resolvedEmail,
-                                    )
-                                    if (s.ownerName.isBlank()) {
-                                        ownerName = cleanUser
-                                        viewModel.updateSettings(
-                                            shopName = shopName.trim().ifBlank { s.shopName },
-                                            ownerName = cleanUser,
-                                            phone = phone.trim().ifBlank { s.phone },
-                                            email = resolvedEmail,
-                                            currency = currency,
-                                            countryCode = countryCode,
-                                            allowNegative = allowNeg,
-                                        )
-                                    }
-                                    PosSoundEffects.playActionSuccess()
-                                    showAccountPasswordDialog = false
-                                    viewModel.notify(
-                                        if (currentSavedAccount == null) "تم إضافة كلمة سر الحساب بنجاح"
-                                        else "تم تغيير كلمة سر الحساب بنجاح",
-                                    )
-                                }
-                            }
-                        }
-                    },
-                    enabled = !isBusy,
-                    modifier = Modifier.height(48.dp).testTag("account_pw_save_button"),
-                    shape = RoundedCornerShape(10.dp),
-                ) { Text("حفظ") }
-            },
-            dismissButton = {
-                TextButton(
-                    onClick = { showAccountPasswordDialog = false },
                     modifier = Modifier.height(48.dp),
                 ) { Text("إلغاء") }
             },
