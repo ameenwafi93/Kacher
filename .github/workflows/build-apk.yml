@@ -25,32 +25,39 @@ jobs:
           distribution: temurin
           java-version: '21'
 
-      - name: Install Android SDK 37
+      - name: Configure Android SDK 37.0
         run: |
-          export ANDROID_HOME=$HOME/android/sdk
-          mkdir -p $ANDROID_HOME/cmdline-tools
-          echo "Downloading Android Command Line Tools..."
-          wget -q https://dl.google.com/android/repository/commandlinetools-linux-11076708_latest.zip -O cmdline-tools.zip
-          unzip -q cmdline-tools.zip -d $ANDROID_HOME/cmdline-tools
-          mv $ANDROID_HOME/cmdline-tools/cmdline-tools $ANDROID_HOME/cmdline-tools/latest
-          rm cmdline-tools.zip
+          set +o pipefail
+          SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          echo "ANDROID_HOME=$SDK_ROOT" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=$SDK_ROOT" >> "$GITHUB_ENV"
 
-          export PATH=$PATH:$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/platform-tools
-          echo "ANDROID_HOME=$ANDROID_HOME" >> $GITHUB_ENV
-          echo "ANDROID_SDK_ROOT=$ANDROID_HOME" >> $GITHUB_ENV
-          echo "$ANDROID_HOME/cmdline-tools/latest/bin" >> $GITHUB_PATH
-          echo "$ANDROID_HOME/platform-tools" >> $GITHUB_PATH
+          SDKMANAGER="$(command -v sdkmanager || ls "$SDK_ROOT"/cmdline-tools/*/bin/sdkmanager 2>/dev/null | tail -n 1 || true)"
+          if [ -z "$SDKMANAGER" ]; then
+            echo "::error title=Missing sdkmanager::Could not find sdkmanager in $SDK_ROOT"
+            exit 1
+          fi
 
-          echo "Accepting licenses..."
-          yes | sdkmanager --licenses || true
+          echo "Using sdkmanager: $SDKMANAGER (SDK_ROOT=$SDK_ROOT)"
+          yes | "$SDKMANAGER" --sdk_root="$SDK_ROOT" --licenses > /dev/null 2>&1 || true
 
-          echo "Installing platform-tools, build-tools 37, platforms android-37..."
-          sdkmanager "platform-tools" "build-tools;37.0.0" "platforms;android-37"
+          "$SDKMANAGER" --sdk_root="$SDK_ROOT" "platform-tools" "build-tools;37.0.0" "platforms;android-37.0" > sdk-install.log 2>&1 || {
+            ERR="$(tail -n 15 sdk-install.log | tr '\n' ' ')"
+            echo "::warning title=sdkmanager install warning::$ERR"
+            cat sdk-install.log
+          }
+
+          if [ -d "$SDK_ROOT/platforms/android-37.0" ] && [ ! -e "$SDK_ROOT/platforms/android-37" ]; then
+            ln -s android-37.0 "$SDK_ROOT/platforms/android-37"
+          fi
+
+          ls -la "$SDK_ROOT/platforms" "$SDK_ROOT/build-tools" || true
 
       - name: Restore debug keystore
         run: |
           if [ -f debug.keystore.base64 ]; then
-            base64 -d debug.keystore.base64 > debug.keystore
+            base64 --decode debug.keystore.base64 > debug.keystore
+            echo "Restored debug.keystore ($(wc -c < debug.keystore) bytes)"
           elif [ ! -f debug.keystore ]; then
             keytool -genkey -v -keystore debug.keystore -storepass android \
               -alias androiddebugkey -keypass android -keyalg RSA -keysize 2048 \
@@ -64,11 +71,34 @@ jobs:
         run: chmod +x gradlew
 
       - name: Build APK
-        run: ./gradlew :app:assembleDebug --no-daemon
+        run: |
+          set +e
+          ./gradlew :app:assembleDebug --no-daemon --stacktrace 2>&1 | tee gradle-build.log
+          STATUS=${PIPESTATUS[0]}
+          if [ "$STATUS" -ne 0 ]; then
+            ERR_SUMMARY="$(grep -E -m 12 "^e: |FAILURE:|What went wrong:|Could not |Failed to |Exception:|Caused by:" gradle-build.log | tr '\n' ' ' | cut -c1-900)"
+            echo "::error title=Gradle Build Failed::${ERR_SUMMARY:-See build summary/log artifact}"
+            {
+              echo "### Gradle Build Error Summary"
+              echo '```text'
+              tail -n 80 gradle-build.log
+              echo '```'
+            } >> "$GITHUB_STEP_SUMMARY"
+            exit "$STATUS"
+          fi
 
       - name: Upload APK artifact
+        if: success()
         uses: actions/upload-artifact@v4
         with:
           name: GazaCashierPro-v2.0-APK
           path: app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
+
+      - name: Upload build log on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: gradle-build-log
+          path: gradle-build.log
+          if-no-files-found: ignore
