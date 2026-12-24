@@ -126,10 +126,15 @@ jobs:
           if [ -f debug.keystore.base64 ]; then
             base64 --decode debug.keystore.base64 > debug.keystore
             echo "Restored debug.keystore ($(wc -c < debug.keystore) bytes)"
-          elif [ ! -f debug.keystore ]; then
-            keytool -genkey -v -keystore debug.keystore -storepass android \
-              -alias androiddebugkey -keypass android -keyalg RSA -keysize 2048 \
-              -validity 10000 -dname "CN=Android Debug,O=Android,C=US"
+          else
+            echo "::error title=Missing debug.keystore.base64::debug.keystore.base64 is missing from the repository. Sync all project files from AI Studio to GitHub so the APK uses the registered Google Sign-In keystore."
+            exit 1
+          fi
+          SHA1=$(keytool -list -v -keystore debug.keystore -storepass android -alias androiddebugkey 2>/dev/null | awk '/SHA1:/ {print $2}')
+          echo "Keystore SHA-1: $SHA1"
+          EXPECTED="8E:93:FD:82:57:23:2C:24:14:77:C1:01:5D:18:8C:D8:CF:BE:7F:43"
+          if [ "$SHA1" != "$EXPECTED" ]; then
+            echo "::warning title=Keystore SHA-1 mismatch::Expected $EXPECTED but got $SHA1. Google Sign-In and in-place updates may fail."
           fi
 
       - name: Set up Gradle
